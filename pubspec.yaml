@@ -19,7 +19,7 @@ dev_dependencies:
   flutter_launcher_icons: ^0.13.1
 flutter_launcher_icons:
   android: true
-  ios: true
+  ios: false
   image_path: assets/icon.png
   adaptive_icon_background: "#C4562F"
   adaptive_icon_foreground: assets/icon_fg.png
