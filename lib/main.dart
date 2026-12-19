@@ -16,6 +16,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 typedef M = Map<String, dynamic>;
 const _ch = MethodChannel('ytdlp');
 const _white = TextStyle(color: Colors.white);
+const _dim = Color(0xFF8E827B); // приглушений текст: читається і на світлій, і на темній темі
 
 // ---------- SVG іконки ----------
 const _ic = {
@@ -67,6 +68,7 @@ class Db extends ChangeNotifier {
   List<M> folders = [], recipes = [], buy = [];
   String srv = '', lastClip = '';
   double fs = 16; // розмір шрифту опису
+  int tm = 0; // тема: 0 авто, 1 світла, 2 темна
   late SharedPreferences _p;
 
   Future<void> load() async {
@@ -76,11 +78,11 @@ class Db extends ChangeNotifier {
     if (j == null) return;
     final m = jsonDecode(j);
     List<M> c(String k) => List<M>.from((m[k] ?? []).map((e) => M.from(e)));
-    folders = c('f'); recipes = c('r'); buy = c('b'); srv = m['v'] ?? ''; fs = (m['fs'] ?? 16).toDouble();
+    folders = c('f'); recipes = c('r'); buy = c('b'); srv = m['v'] ?? ''; fs = (m['fs'] ?? 16).toDouble(); tm = (m['tm'] ?? 0) as int;
     if (migrate()) _p.setString('d', _dump());
   }
 
-  String _dump() => jsonEncode({'f': folders, 'r': recipes, 'b': buy, 'v': srv, 'fs': fs});
+  String _dump() => jsonEncode({'f': folders, 'r': recipes, 'b': buy, 'v': srv, 'fs': fs, 'tm': tm});
   void save() { _p.setString('d', _dump()); notifyListeners(); }
   String id() => DateTime.now().microsecondsSinceEpoch.toString();
 
@@ -189,23 +191,33 @@ void main() async {
 
 class App extends StatelessWidget {
   const App({super.key});
+
+  ThemeData mk(Brightness b) {
+    final dark = b == Brightness.dark;
+    final bg = dark ? const Color(0xFF1B1411) : const Color(0xFFFFF8F1);
+    final card = dark ? const Color(0xFF2B211C) : Colors.white;
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFC4562F), brightness: b, surface: bg),
+      scaffoldBackgroundColor: bg,
+      appBarTheme: AppBarTheme(backgroundColor: bg, scrolledUnderElevation: 0),
+      cardTheme: CardThemeData(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
+      inputDecorationTheme: InputDecorationTheme(border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)), filled: true, fillColor: card),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) => ListenableBuilder(listenable: db, builder: (_, __) => MaterialApp(
         title: 'Книга Рецептів',
         debugShowCheckedModeBanner: false,
         locale: const Locale('uk'),
         supportedLocales: const [Locale('uk')],
         localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],
-        theme: ThemeData(
-          useMaterial3: true,
-          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFC4562F), surface: const Color(0xFFFFF8F1)),
-          scaffoldBackgroundColor: const Color(0xFFFFF8F1),
-          appBarTheme: const AppBarTheme(backgroundColor: Color(0xFFFFF8F1), scrolledUnderElevation: 0),
-          cardTheme: CardThemeData(elevation: 0, color: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
-          inputDecorationTheme: InputDecorationTheme(border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)), filled: true, fillColor: Colors.white),
-        ),
+        theme: mk(Brightness.light),
+        darkTheme: mk(Brightness.dark),
+        themeMode: db.tm == 1 ? ThemeMode.light : (db.tm == 2 ? ThemeMode.dark : ThemeMode.system),
         home: const Home(),
-      );
+      ));
 }
 
 class Home extends StatefulWidget {
@@ -289,6 +301,11 @@ class _RecipesTabS extends State<RecipesTab> {
         }),
       ])));
 
+  void addMenu() => showModalBottomSheet(context: context, builder: (_) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(leading: const Ic('paste'), title: const Text('За посиланням'), subtitle: const Text('YouTube, TikTok, Instagram, Facebook — відео й опис підтягнуться самі'), onTap: () { Navigator.pop(context); addByLink(); }),
+        ListTile(leading: const Ic('edit'), title: const Text('Вручну, без посилання'), subtitle: const Text('Своя назва й опис, відео — з галереї телефону'), onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => Edit(folder: folder))); }),
+      ])));
+
   Future<void> addByLink() async {
     final t = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
     final clip = urlIn(t) ?? '';
@@ -312,8 +329,8 @@ class _RecipesTabS extends State<RecipesTab> {
         return Scaffold(
           backgroundColor: Colors.transparent,
           floatingActionButton: FloatingActionButton.extended(
-            icon: const Ic('paste', c: Colors.white), label: const Text('Додати за посиланням'),
-            onPressed: addByLink,
+            icon: const Ic('plus', c: Colors.white), label: const Text('Додати'),
+            onPressed: addMenu,
           ),
           body: Column(children: [
             Padding(padding: const EdgeInsets.fromLTRB(16, 12, 8, 4), child: Row(children: [
@@ -345,9 +362,9 @@ class _RecipesTabS extends State<RecipesTab> {
               })),
               Padding(padding: const EdgeInsets.all(4), child: ActionChip(avatar: const Ic('edit', s: 16), label: const Text('Вручну'), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => Edit(folder: folder))))),
             ])),
-            const Padding(padding: EdgeInsets.only(left: 18), child: Align(alignment: Alignment.centerLeft, child: Text('Утримуйте папку для керування', style: TextStyle(fontSize: 11, color: Colors.black45)))),
+            const Padding(padding: EdgeInsets.only(left: 18), child: Align(alignment: Alignment.centerLeft, child: Text('Утримуйте папку для керування', style: TextStyle(fontSize: 11, color: _dim)))),
             Expanded(child: list.isEmpty
-                ? const Center(child: Padding(padding: EdgeInsets.all(32), child: Text('Рецептів ще немає.\nСкопіюйте посилання на відео й натисніть «Додати за посиланням» — або поділіться відео прямо в застосунок.', textAlign: TextAlign.center, style: TextStyle(color: Colors.black45))))
+                ? const Center(child: Padding(padding: EdgeInsets.all(32), child: Text('Рецептів ще немає.\nНатисніть «Додати»: вставте посилання на відео або створіть рецепт вручну. Можна й поділитися відео прямо в застосунок.', textAlign: TextAlign.center, style: TextStyle(color: _dim))))
                 : ListView.builder(padding: const EdgeInsets.fromLTRB(16, 8, 16, 90), itemCount: list.length, itemBuilder: (_, i) => RecipeCard(list[i]))),
           ]),
         );
@@ -372,7 +389,7 @@ class RecipeCard extends StatelessWidget {
         ])),
         Expanded(child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('${r['t']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
-          if (d.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(d, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.black54, fontSize: 13))),
+          if (d.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(d, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: _dim, fontSize: 13))),
         ]))),
         if (r['fav'] == true) const Padding(padding: EdgeInsets.only(right: 12), child: Ic('star', c: Color(0xFFE0A100))),
       ]),
@@ -427,7 +444,7 @@ class _DetailS extends State<Detail> {
               ClipRRect(borderRadius: BorderRadius.circular(18), child: Image.file(File(cv), height: 220, width: double.infinity, fit: BoxFit.cover)),
             const SizedBox(height: 14),
             Text('${r['t']}', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-            if (folderName != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('$folderName', style: const TextStyle(color: Colors.black45))),
+            if (folderName != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('$folderName', style: const TextStyle(color: _dim))),
             if (link.isNotEmpty) Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: () => open(link), icon: const Ic('video', s: 18), label: const Text('Відкрити оригінал'))),
             const SizedBox(height: 6),
             if (timers.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Wrap(spacing: 8, children: [
@@ -453,9 +470,9 @@ class _DetailS extends State<Detail> {
                   },
                   child: Padding(padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2), child: Text(lines[i], style: TextStyle(
                     fontSize: db.fs, height: 1.4,
-                    color: ck.contains(i) ? Colors.black38 : null,
+                    color: ck.contains(i) ? _dim : null,
                     decoration: ck.contains(i) ? TextDecoration.lineThrough : null)))),
-            if (desc.trim().isNotEmpty) const Padding(padding: EdgeInsets.only(top: 14), child: Text('Торкніться рядка — відмітити зробленим. Утримуйте — додати до списку покупок.', style: TextStyle(fontSize: 12, color: Colors.black38))),
+            if (desc.trim().isNotEmpty) const Padding(padding: EdgeInsets.only(top: 14), child: Text('Торкніться рядка — відмітити зробленим. Утримуйте — додати до списку покупок.', style: TextStyle(fontSize: 12, color: _dim))),
             const SizedBox(height: 30),
           ]),
         );
@@ -540,7 +557,7 @@ class ProfileTab extends StatelessWidget {
         Widget tile(String ic, String l, String v) => Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Ic(ic, c: Theme.of(context).colorScheme.primary), const Spacer(),
               Text(v, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold), maxLines: 1, overflow: TextOverflow.ellipsis),
-              Text(l, style: const TextStyle(color: Colors.black54)),
+              Text(l, style: const TextStyle(color: _dim)),
             ])));
         return ListView(padding: const EdgeInsets.all(16), children: [
           const SizedBox(height: 8),
@@ -556,6 +573,13 @@ class ProfileTab extends StatelessWidget {
             tile('download', 'Відео займають', size),
           ]),
           const SizedBox(height: 10),
+          Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Padding(padding: EdgeInsets.only(left: 4, bottom: 8), child: Text('Тема')),
+            SizedBox(width: double.infinity, child: SegmentedButton<int>(
+              segments: const [ButtonSegment(value: 0, label: Text('Авто')), ButtonSegment(value: 1, label: Text('Світла')), ButtonSegment(value: 2, label: Text('Темна'))],
+              selected: {db.tm},
+              onSelectionChanged: (x) { db.tm = x.first; db.save(); })),
+          ]))),
           if (Platform.isAndroid) Card(child: ListTile(leading: const Ic('refresh'), title: const Text('Оновити yt-dlp'), subtitle: const Text('Якщо TikTok чи YouTube перестали завантажуватись'), onTap: () async {
             try { await _ch.invokeMethod('update'); if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('yt-dlp оновлено'))); }
             catch (e) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Помилка: $e'))); }
@@ -838,7 +862,7 @@ class ShoppingList extends StatelessWidget {
           if (n != null && n.isNotEmpty) { db.buy.add({'id': db.id(), 't': n, 'd': false}); db.save(); }
         }, child: const Ic('plus', c: Colors.white)),
         body: db.buy.isEmpty
-            ? const Center(child: Text('Список порожній', style: TextStyle(color: Colors.black45)))
+            ? const Center(child: Text('Список порожній', style: TextStyle(color: _dim)))
             : ListView(padding: const EdgeInsets.fromLTRB(8, 8, 8, 90), children: [
                 for (final b in db.buy) CheckboxListTile(
                   value: b['d'] == true, controlAffinity: ListTileControlAffinity.leading,
@@ -910,7 +934,7 @@ class Fridge extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('З того, що є')),
       body: rs.isEmpty
-          ? const Center(child: Text('Нічого не знайдено', style: TextStyle(color: Colors.black45)))
+          ? const Center(child: Text('Нічого не знайдено', style: TextStyle(color: _dim)))
           : ListView(padding: const EdgeInsets.all(16), children: [
               for (final x in rs) Card(margin: const EdgeInsets.only(bottom: 10), child: ListTile(
                 title: Text('${x.$1['t']}'), subtitle: Text('Збігів: ${x.$2} з ${have.length}'),
